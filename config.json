@@ -7,11 +7,17 @@
     "not_following_text": "Lagta hai abhi follow nahi kiya 😅 Pehle Follow Profile tap karke follow karo, phir neeche 'i'm following' dabao!"
   },
   "reels": {
-    "REEL_ID_HERE": {
+    "DhQFydsBYDy": {
       "keywords": ["kit", "reel"],
       "link": "https://drive.google.com/drive/folders/1Oi4QIWTjIJIZKU7713Tou9l1BzD6j-7Y?usp=sharing",
       "dm_text": "Here is your Reel Studio Kit!",
       "button_title": "Reel Studio Kit"
+    },
+    "NAYI_REEL_UPLOAD_KE_BAAD_ID_DALO": {
+      "keywords": ["kit", "reel", "editor"],
+      "link": "https://drive.google.com/file/d/1-6_twlHD7mzCZIQuopfrLu1b8AldoE4f/view?usp=sharing",
+      "dm_text": "Here is your Free AI Reel Editor Kit PDF!",
+      "button_title": "Download PDF Kit"
     }
   },
   "default": {
