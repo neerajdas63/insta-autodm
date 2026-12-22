@@ -1,15 +1,24 @@
-﻿{
+{
+  "ig_username": "zyphralab",
+  "follow_gate": {
+    "text": "Hey! Two quick steps and you're done 🚀 Follow first, then tap the button below. If you already follow, just hit the button and the link comes straight to you 💙",
+    "follow_button_title": "Follow Profile",
+    "check_button_title": "i'm following",
+    "not_following_text": "Lagta hai abhi follow nahi kiya 😅 Pehle Follow Profile tap karke follow karo, phir neeche 'i'm following' dabao!"
+  },
   "reels": {
     "REEL_ID_HERE": {
       "keywords": ["kit", "reel"],
       "link": "https://drive.google.com/drive/folders/1Oi4QIWTjIJIZKU7713Tou9l1BzD6j-7Y?usp=sharing",
-      "dm_text": "Yeh lo aapka Reel Studio Kit! Download link:"
+      "dm_text": "Here is your Reel Studio Kit!",
+      "button_title": "Reel Studio Kit"
     }
   },
   "default": {
     "keywords": ["kit", "link", "prompt"],
     "link": "https://drive.google.com/drive/folders/1Oi4QIWTjIJIZKU7713Tou9l1BzD6j-7Y?usp=sharing",
-    "dm_text": "Yeh lo aapka Reel Studio Kit! Download link:"
+    "dm_text": "Here is your Reel Studio Kit!",
+    "button_title": "Reel Studio Kit"
   },
   "public_replies": [
     "Check your DM! Link bhej diya hai.",
