@@ -19,7 +19,7 @@ MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
 with open("config.json", "r", encoding="utf-8-sig") as f:
     CONFIG = json.load(f)
 
-# Persistent SQLite DB to avoid duplicate DMs even after server restarts
+# Persistent SQLite DB to avoid duplicate link DMs even after server restarts
 conn = sqlite3.connect("sent_logs.db", check_same_thread=False)
 conn.execute(
     "CREATE TABLE IF NOT EXISTS sent (media_id TEXT, user_id TEXT, ts REAL, PRIMARY KEY(media_id, user_id))"
@@ -29,11 +29,13 @@ conn.commit()
 dm_queue = asyncio.Queue()
 recent_sends = deque()  # timestamps of DMs sent in last 3600s
 
+
 def already_sent(media_id: str, user_id: str) -> bool:
     cur = conn.execute(
         "SELECT 1 FROM sent WHERE media_id=? AND user_id=?", (media_id, user_id)
     )
     return cur.fetchone() is not None
+
 
 def mark_sent(media_id: str, user_id: str):
     conn.execute(
@@ -42,20 +44,90 @@ def mark_sent(media_id: str, user_id: str):
     )
     conn.commit()
 
+
 def keyword_matched(text: str, keywords: list) -> bool:
     for kw in keywords:
         if re.search(rf"\b{re.escape(kw.lower().strip())}\b", text):
             return True
     return False
 
+
 def reload_config():
     global CONFIG
     with open("config.json", "r", encoding="utf-8-sig") as f:
         CONFIG = json.load(f)
 
+
+async def is_user_following(client: httpx.AsyncClient, user_id: str) -> bool:
+    """Check if the Instagram user follows this business/creator account."""
+    try:
+        resp = await client.get(
+            f"{GRAPH_URL}/{user_id}",
+            params={
+                "fields": "name,username,is_user_follow_business",
+                "access_token": PAGE_ACCESS_TOKEN,
+            },
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            return bool(data.get("is_user_follow_business", False))
+        print("Follow check API error:", resp.status_code, resp.text)
+    except Exception as e:
+        print("Follow check exception:", e)
+    return False
+
+
+def build_follow_gate_message(media_id: str, is_retry: bool = False) -> dict:
+    fg = CONFIG.get("follow_gate", {})
+    ig_user = CONFIG.get("ig_username", "zyphralab")
+    text = fg.get("not_following_text") if is_retry else fg.get("text")
+    return {
+        "attachment": {
+            "type": "template",
+            "payload": {
+                "template_type": "button",
+                "text": text,
+                "buttons": [
+                    {
+                        "type": "web_url",
+                        "url": f"https://www.instagram.com/{ig_user}/",
+                        "title": fg.get("follow_button_title", "Follow Profile"),
+                    },
+                    {
+                        "type": "postback",
+                        "title": fg.get("check_button_title", "i'm following"),
+                        "payload": f"CHECK_FOLLOW|{media_id}",
+                    },
+                ],
+            },
+        }
+    }
+
+
+def build_link_message(rule: dict) -> dict:
+    btn_title = rule.get("button_title", "Open Link")
+    return {
+        "attachment": {
+            "type": "template",
+            "payload": {
+                "template_type": "button",
+                "text": rule["dm_text"],
+                "buttons": [
+                    {
+                        "type": "web_url",
+                        "url": rule["link"],
+                        "title": btn_title,
+                    }
+                ],
+            },
+        }
+    }
+
+
 @app.get("/")
 async def home():
     return {"status": "Safe Instagram Auto-DM bot running", "queued": dm_queue.qsize()}
+
 
 @app.get("/webhook")
 async def verify_webhook(
@@ -67,10 +139,12 @@ async def verify_webhook(
         return int(hub_challenge)
     raise HTTPException(status_code=403, detail="Verification failed")
 
+
 @app.post("/webhook")
 async def receive_webhook(request: Request):
     body = await request.json()
     for entry in body.get("entry", []):
+        # 1. Reel comment events
         for change in entry.get("changes", []):
             if change.get("field") == "comments":
                 val = change.get("value", {})
@@ -79,15 +153,31 @@ async def receive_webhook(request: Request):
                 user_id = val.get("from", {}).get("id")
                 media_id = val.get("media", {}).get("id")
 
-                # Ignore empty comments or missing IDs
                 if comment_id and user_id and media_id and text:
                     await dm_queue.put({
+                        "type": "comment",
                         "comment_id": comment_id,
                         "text": text,
                         "user_id": user_id,
                         "media_id": media_id,
                     })
+
+        # 2. Button click (postback) events — e.g. "i'm following"
+        for msg_event in entry.get("messaging", []):
+            postback = msg_event.get("postback")
+            sender_id = msg_event.get("sender", {}).get("id")
+            if postback and sender_id:
+                payload = postback.get("payload", "")
+                if payload.startswith("CHECK_FOLLOW|"):
+                    media_id = payload.split("|", 1)[1]
+                    await dm_queue.put({
+                        "type": "postback",
+                        "user_id": sender_id,
+                        "media_id": media_id,
+                    })
+
     return {"status": "ok"}
+
 
 async def wait_for_hourly_cap():
     while True:
@@ -100,62 +190,87 @@ async def wait_for_hourly_cap():
         print(f"Rate guard active: waiting {int(sleep_time)}s")
         await asyncio.sleep(min(sleep_time, 60))
 
-async def send_dm_and_reply(item):
-    if already_sent(item["media_id"], item["user_id"]):
+
+async def handle_event(item: dict):
+    media_id = item["media_id"]
+    user_id = item["user_id"]
+
+    if already_sent(media_id, user_id):
         return
 
     reload_config()
-    rule = CONFIG["reels"].get(item["media_id"], CONFIG["default"])
-    if not keyword_matched(item["text"], rule["keywords"]):
-        return
+    rule = CONFIG["reels"].get(media_id, CONFIG["default"])
+
+    if item["type"] == "comment":
+        if not keyword_matched(item["text"], rule["keywords"]):
+            return
 
     await wait_for_hourly_cap()
 
-    msg_text = f"{rule['dm_text']}\n{rule['link']}"
-    reply_text = random.choice(CONFIG["public_replies"])
-
     async with httpx.AsyncClient(timeout=15) as client:
-        # 1. Send Private Reply (DM tied to comment)
+        following = await is_user_following(client, user_id)
+
+        if item["type"] == "comment":
+            recipient = {"comment_id": item["comment_id"]}
+            if following:
+                message_payload = build_link_message(rule)
+            else:
+                message_payload = build_follow_gate_message(media_id, is_retry=False)
+        else:
+            # Postback ("i'm following" clicked)
+            recipient = {"id": user_id}
+            if following:
+                message_payload = build_link_message(rule)
+            else:
+                message_payload = build_follow_gate_message(media_id, is_retry=True)
+
         dm_resp = await client.post(
             f"{GRAPH_URL}/me/messages",
             params={"access_token": PAGE_ACCESS_TOKEN},
             json={
-                "recipient": {"comment_id": item["comment_id"]},
-                "message": {"text": msg_text},
+                "recipient": recipient,
+                "message": message_payload,
             },
         )
+
         if dm_resp.status_code == 429 or dm_resp.status_code >= 500:
             print("Meta rate/server limit hit, pausing 5 mins:", dm_resp.text)
             await dm_queue.put(item)
             await asyncio.sleep(300)
             return
+
         if dm_resp.status_code != 200:
             print("DM error:", dm_resp.status_code, dm_resp.text)
             return
 
-        # Mark sent only after successful DM
-        mark_sent(item["media_id"], item["user_id"])
         recent_sends.append(time.time())
 
-        # 2. Small gap before public reply
-        await asyncio.sleep(random.uniform(1.0, 2.5))
-        await client.post(
-            f"{GRAPH_URL}/{item['comment_id']}/replies",
-            params={"access_token": PAGE_ACCESS_TOKEN},
-            json={"message": reply_text},
-        )
+        # Mark as permanently sent ONLY when the actual link was delivered
+        if following:
+            mark_sent(media_id, user_id)
+
+        # Public reply only for comment events
+        if item["type"] == "comment":
+            reply_text = random.choice(CONFIG["public_replies"])
+            await asyncio.sleep(random.uniform(1.0, 2.5))
+            await client.post(
+                f"{GRAPH_URL}/{item['comment_id']}/replies",
+                params={"access_token": PAGE_ACCESS_TOKEN},
+                json={"message": reply_text},
+            )
+
 
 async def worker():
     while True:
         item = await dm_queue.get()
         try:
-            await send_dm_and_reply(item)
+            await handle_event(item)
         except Exception as e:
             print("Worker error:", e)
         finally:
             dm_queue.task_done()
-            # Natural random jitter delay
             await asyncio.sleep(random.uniform(3.0, 7.0))
+
 
 @app.on_event("startup")
 async def startup_event():
