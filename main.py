@@ -13,7 +13,6 @@ app = FastAPI()
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "my_secret_verify_123")
 PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN", "")
-GRAPH_URL = "https://graph.instagram.com/v21.0"
 MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
 
 with open("config.json", "r", encoding="utf-8-sig") as f:
