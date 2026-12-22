@@ -25,6 +25,9 @@ conn = sqlite3.connect("sent_logs.db", check_same_thread=False)
 conn.execute(
     "CREATE TABLE IF NOT EXISTS sent (media_id TEXT, user_id TEXT, ts REAL, PRIMARY KEY(media_id, user_id))"
 )
+conn.execute(
+    "CREATE TABLE IF NOT EXISTS handled_comments (comment_id TEXT PRIMARY KEY, ts REAL)"
+)
 conn.commit()
 
 dm_queue = asyncio.Queue()
@@ -42,6 +45,21 @@ def mark_sent(media_id: str, user_id: str):
     conn.execute(
         "INSERT OR IGNORE INTO sent (media_id, user_id, ts) VALUES (?, ?, ?)",
         (media_id, user_id, time.time()),
+    )
+    conn.commit()
+
+
+def comment_already_handled(comment_id: str) -> bool:
+    cur = conn.execute(
+        "SELECT 1 FROM handled_comments WHERE comment_id=?", (comment_id,)
+    )
+    return cur.fetchone() is not None
+
+
+def mark_comment_handled(comment_id: str):
+    conn.execute(
+        "INSERT OR IGNORE INTO handled_comments (comment_id, ts) VALUES (?, ?)",
+        (comment_id, time.time()),
     )
     conn.commit()
 
@@ -155,6 +173,9 @@ async def receive_webhook(request: Request):
                 media_id = val.get("media", {}).get("id")
 
                 if comment_id and user_id and media_id and text:
+                    if comment_already_handled(comment_id):
+                        continue
+                    mark_comment_handled(comment_id)
                     await dm_queue.put({
                         "type": "comment",
                         "comment_id": comment_id,
