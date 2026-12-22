@@ -32,6 +32,7 @@ conn.commit()
 
 dm_queue = asyncio.Queue()
 recent_sends = deque()  # timestamps of DMs sent in last 3600s
+shortcode_cache = {}  # {media_id: shortcode} taaki API baar-baar call na ho
 
 
 def already_sent(media_id: str, user_id: str) -> bool:
@@ -75,6 +76,30 @@ def reload_config():
     global CONFIG
     with open("config.json", "r", encoding="utf-8-sig") as f:
         CONFIG = json.load(f)
+
+
+async def get_shortcode(client: httpx.AsyncClient, media_id: str) -> str:
+    """Fetch Instagram Reel shortcode from numeric media_id (cached in memory)."""
+    if media_id in shortcode_cache:
+        return shortcode_cache[media_id]
+    try:
+        resp = await client.get(
+            f"{GRAPH_URL}/{media_id}",
+            params={
+                "fields": "shortcode",
+                "access_token": PAGE_ACCESS_TOKEN,
+            },
+        )
+        if resp.status_code == 200:
+            sc = resp.json().get("shortcode", "")
+            if sc:
+                shortcode_cache[media_id] = sc
+                return sc
+        else:
+            print("Shortcode lookup API error:", resp.status_code, resp.text)
+    except Exception as e:
+        print("Shortcode lookup error:", e)
+    return ""
 
 
 async def is_user_following(client: httpx.AsyncClient, user_id: str) -> bool:
@@ -221,15 +246,20 @@ async def handle_event(item: dict):
         return
 
     reload_config()
-    rule = CONFIG["reels"].get(media_id, CONFIG["default"])
-
-    if item["type"] == "comment":
-        if not keyword_matched(item["text"], rule["keywords"]):
-            return
-
-    await wait_for_hourly_cap()
 
     async with httpx.AsyncClient(timeout=15) as client:
+        # Pehle numeric media_id check karo, phir shortcode (e.g. DhQFydsBYDy)
+        rule = CONFIG["reels"].get(media_id)
+        if not rule:
+            sc = await get_shortcode(client, media_id)
+            rule = CONFIG["reels"].get(sc, CONFIG["default"])
+
+        if item["type"] == "comment":
+            if not keyword_matched(item["text"], rule["keywords"]):
+                return
+
+        await wait_for_hourly_cap()
+
         if item["type"] == "comment":
             # Comment par hamesha 2-button Follow-Gate DM bhejo (Meta consent rule ki wajah se)
             recipient = {"comment_id": item["comment_id"]}
