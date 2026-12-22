@@ -1,0 +1,19 @@
+﻿{
+  "reels": {
+    "REEL_ID_HERE": {
+      "keywords": ["kit", "reel"],
+      "link": "https://drive.google.com/drive/folders/1Oi4QIWTjIJIZKU7713Tou9l1BzD6j-7Y?usp=sharing",
+      "dm_text": "Yeh lo aapka Reel Studio Kit! Download link:"
+    }
+  },
+  "default": {
+    "keywords": ["kit", "link", "prompt"],
+    "link": "https://drive.google.com/drive/folders/1Oi4QIWTjIJIZKU7713Tou9l1BzD6j-7Y?usp=sharing",
+    "dm_text": "Yeh lo aapka Reel Studio Kit! Download link:"
+  },
+  "public_replies": [
+    "Check your DM! Link bhej diya hai.",
+    "Inbox check karo bhai, kit mil gayi hogi!",
+    "Done! DM me direct download link bhej diya hai."
+  ]
+}
