@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 import json
 import time
@@ -16,7 +16,7 @@ PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN", "")
 GRAPH_URL = "https://graph.facebook.com/v21.0"
 MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
 
-with open("config.json", "r", encoding="utf-8") as f:
+with open("config.json", "r", encoding="utf-8-sig") as f:
     CONFIG = json.load(f)
 
 # Persistent SQLite DB to avoid duplicate DMs even after server restarts
@@ -50,7 +50,7 @@ def keyword_matched(text: str, keywords: list) -> bool:
 
 def reload_config():
     global CONFIG
-    with open("config.json", "r", encoding="utf-8") as f:
+    with open("config.json", "r", encoding="utf-8-sig") as f:
         CONFIG = json.load(f)
 
 @app.get("/")
