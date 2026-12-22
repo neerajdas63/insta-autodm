@@ -13,6 +13,8 @@ app = FastAPI()
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "my_secret_verify_123")
 PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN", "")
+IG_ACCOUNT_ID = os.getenv("IG_ACCOUNT_ID", "17841409708145469")
+GRAPH_URL = "https://graph.facebook.com/v21.0"
 MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
 
 with open("config.json", "r", encoding="utf-8-sig") as f:
@@ -222,7 +224,7 @@ async def handle_event(item: dict):
                 message_payload = build_follow_gate_message(media_id, is_retry=True)
 
         dm_resp = await client.post(
-            f"{GRAPH_URL}/me/messages",
+            f"{GRAPH_URL}/{IG_ACCOUNT_ID}/messages",
             params={"access_token": PAGE_ACCESS_TOKEN},
             json={
                 "recipient": recipient,
