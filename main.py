@@ -13,7 +13,7 @@ app = FastAPI()
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "my_secret_verify_123")
 PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN", "")
-GRAPH_URL = "https://graph.facebook.com/v21.0"
+GRAPH_URL = "https://graph.instagram.com/v21.0"
 MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
 
 with open("config.json", "r", encoding="utf-8-sig") as f:
@@ -208,16 +208,14 @@ async def handle_event(item: dict):
     await wait_for_hourly_cap()
 
     async with httpx.AsyncClient(timeout=15) as client:
-        following = await is_user_following(client, user_id)
-
         if item["type"] == "comment":
+            # Comment par hamesha 2-button Follow-Gate DM bhejo (Meta consent rule ki wajah se)
             recipient = {"comment_id": item["comment_id"]}
-            if following:
-                message_payload = build_link_message(rule)
-            else:
-                message_payload = build_follow_gate_message(media_id, is_retry=False)
+            following = False
+            message_payload = build_follow_gate_message(media_id, is_retry=False)
         else:
-            # Postback ("i'm following" clicked)
+            # Postback ("i'm following" click) ke baad user consent milta hai -> tab follow check karo
+            following = await is_user_following(client, user_id)
             recipient = {"id": user_id}
             if following:
                 message_payload = build_link_message(rule)
