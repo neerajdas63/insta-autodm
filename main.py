@@ -1,5 +1,7 @@
 import os
 import re
+import csv
+import io
 import json
 import time
 import random
@@ -16,6 +18,13 @@ PAGE_ACCESS_TOKEN = os.getenv("PAGE_ACCESS_TOKEN", "")
 IG_ACCOUNT_ID = os.getenv("IG_ACCOUNT_ID", "17841409708145469")
 GRAPH_URL = "https://graph.facebook.com/v21.0"
 MAX_DMS_PER_HOUR = int(os.getenv("MAX_DMS_PER_HOUR", "150"))
+
+SHEET_CSV_URL = os.getenv(
+    "SHEET_CSV_URL",
+    "https://docs.google.com/spreadsheets/d/e/2PACX-1vRM2r2NjiZEiC9bmh9qTlvfYlA98IEIm5fDkW-1W53ToF0o514p5XpbJ07hgmHVfCo7U4ZyozqqVO1G/pub?gid=0&single=true&output=csv",
+)
+SHEET_SYNC_INTERVAL = 300  # seconds (5 minutes)
+LAST_SHEET_SYNC = 0.0
 
 with open("config.json", "r", encoding="utf-8-sig") as f:
     CONFIG = json.load(f)
@@ -76,6 +85,44 @@ def reload_config():
     global CONFIG
     with open("config.json", "r", encoding="utf-8-sig") as f:
         CONFIG = json.load(f)
+
+
+async def sync_reels_from_sheet(client: httpx.AsyncClient, force: bool = False):
+    """Fetch latest reels from published Google Sheet CSV every 5 mins (falls back to config.json)."""
+    global CONFIG, LAST_SHEET_SYNC
+    if not SHEET_CSV_URL:
+        return
+    if not force and (time.time() - LAST_SHEET_SYNC < SHEET_SYNC_INTERVAL):
+        return
+    try:
+        resp = await client.get(SHEET_CSV_URL, follow_redirects=True)
+        if resp.status_code == 200:
+            reader = csv.DictReader(io.StringIO(resp.text))
+            new_reels = {}
+            for row in reader:
+                sc = (row.get("shortcode") or "").strip()
+                if not sc:
+                    continue
+                kws = [
+                    k.strip().lower()
+                    for k in (row.get("keywords") or "").split(",")
+                    if k.strip()
+                ]
+                new_reels[sc] = {
+                    "keywords": kws,
+                    "link": (row.get("link") or "").strip(),
+                    "dm_text": (row.get("dm_text") or "").strip(),
+                    "button_title": (row.get("button_title") or "Open Link").strip(),
+                    "skip_follow_gate": (row.get("skip_follow_gate") or "").strip().lower() == "true",
+                }
+            if new_reels:
+                CONFIG["reels"] = new_reels
+                LAST_SHEET_SYNC = time.time()
+                print(f"Synced {len(new_reels)} reels from Google Sheet.")
+        else:
+            print("Sheet sync HTTP error:", resp.status_code)
+    except Exception as e:
+        print("Sheet sync error:", e)
 
 
 async def get_shortcode(client: httpx.AsyncClient, media_id: str) -> str:
@@ -170,7 +217,11 @@ def build_link_message(rule: dict) -> dict:
 
 @app.get("/")
 async def home():
-    return {"status": "Safe Instagram Auto-DM bot running", "queued": dm_queue.qsize()}
+    return {
+        "status": "Safe Instagram Auto-DM bot running",
+        "queued": dm_queue.qsize(),
+        "reels_loaded": len(CONFIG.get("reels", {})),
+    }
 
 
 @app.get("/webhook")
@@ -245,9 +296,10 @@ async def handle_event(item: dict):
     if already_sent(media_id, user_id):
         return
 
-    reload_config()
-
     async with httpx.AsyncClient(timeout=15) as client:
+        # Pehle Google Sheet CSV se sync karo (har 5 min me refresh, fail hone par config.json fallback)
+        await sync_reels_from_sheet(client)
+
         # Pehle numeric media_id check karo, phir shortcode (e.g. DhQFydsBYDy)
         rule = CONFIG["reels"].get(media_id)
         if not rule:
@@ -261,10 +313,16 @@ async def handle_event(item: dict):
         await wait_for_hourly_cap()
 
         if item["type"] == "comment":
-            # Comment par hamesha 2-button Follow-Gate DM bhejo (Meta consent rule ki wajah se)
-            recipient = {"comment_id": item["comment_id"]}
-            following = False
-            message_payload = build_follow_gate_message(media_id, is_retry=False)
+            if rule.get("skip_follow_gate", False):
+                # Direct link without follow gate
+                recipient = {"comment_id": item["comment_id"]}
+                following = True
+                message_payload = build_link_message(rule)
+            else:
+                # 2-button Follow-Gate DM
+                recipient = {"comment_id": item["comment_id"]}
+                following = False
+                message_payload = build_follow_gate_message(media_id, is_retry=False)
         else:
             # Postback ("i'm following" click) ke baad user consent milta hai -> tab follow check karo
             following = await is_user_following(client, user_id)
@@ -311,6 +369,10 @@ async def handle_event(item: dict):
 
 
 async def worker():
+    # Startup par ek baar sheet sync try karo
+    async with httpx.AsyncClient(timeout=15) as client:
+        await sync_reels_from_sheet(client, force=True)
+
     while True:
         item = await dm_queue.get()
         try:
